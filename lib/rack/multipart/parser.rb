@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'set'
 require 'strscan'
 
 require_relative '../utils'
@@ -529,7 +530,7 @@ module Rack
         end
 
         if encoding
-          filename.force_encoding ::Encoding.find(encoding)
+          filename.force_encoding find_encoding(encoding)
         end
 
         filename
@@ -558,11 +559,7 @@ module Rack
               v.strip!
               v = v[1..-2] if v.start_with?('"') && v.end_with?('"')
               if k == "charset"
-                encoding = begin
-                  Encoding.find v
-                rescue ArgumentError
-                  Encoding::BINARY
-                end
+                encoding = find_encoding(v)
               end
             end
           end
@@ -570,6 +567,29 @@ module Rack
 
         name.force_encoding(encoding)
         body.force_encoding(encoding)
+      end
+
+      ENCODING_NAMES = Set.new(Encoding.name_list.map(&:downcase)).freeze
+      private_constant :ENCODING_NAMES
+
+      # Return the related Encoding object. However, because
+      # enc is submitted by the user, it may be invalid, so
+      # use a binary encoding in that case.
+      def find_encoding(enc)
+        if respect_requested_encoding?(enc)
+          begin
+            Encoding.find(enc)
+          rescue ArgumentError
+            nil
+          end
+        end || Encoding::BINARY
+      end
+
+      # Whether to respect the given encoding (given as a string). If a
+      # requested encoding is not respected, binary encoding is used.
+      # The string may be nil or in any encoding, so compare it as bytes.
+      def respect_requested_encoding?(encoding_string)
+        ENCODING_NAMES.include?(encoding_string.to_s.b.downcase(:ascii))
       end
 
       def handle_empty_content!(content)
