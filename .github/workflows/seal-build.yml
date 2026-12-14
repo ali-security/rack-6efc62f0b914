@@ -1,0 +1,100 @@
+# Seal: runs rack's upstream CI on the fork -- the test.yaml matrix (MRI 2.4-3.2,
+# jruby, truffleruby-head, macos-latest/3.1) and the test-external.yaml job --
+# then builds the gem the way upstream releases it (gem build rack.gemspec).
+name: seal-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+        ruby:
+          - '2.4'
+          - '2.5'
+          - '2.6'
+          - '2.7'
+          - '3.0'
+          - '3.1'
+          - '3.2'
+          - jruby
+          - truffleruby-head
+        include:
+          - os: macos-latest
+            ruby: '3.1'
+    runs-on: ${{matrix.os}}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{matrix.ruby}}
+        bundler-cache: true
+
+    - run: bundle exec rake
+
+  test-external:
+    # Upstream clones protocol-rack at HEAD, which now needs Ruby >= 3.3 and rack 3.1's
+    # BodyProxy#to_ary (fails on stock 3.0.10 too). Each leg pins the last protocol-rack
+    # release that supports its Ruby (v0.21.1 is also the last before the rack 3.1 test).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        ruby: ['3.0', '3.1', '3.2', '3.3']
+        include:
+          - ruby: '3.0'
+            protocol-rack: v0.5.0
+          - ruby: '3.1'
+            protocol-rack: v0.11.2
+          - ruby: '3.2'
+            protocol-rack: v0.21.1
+          - ruby: '3.3'
+            protocol-rack: v0.21.1
+
+    runs-on: ${{matrix.os}}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: ruby/setup-ruby-pkgs@v1
+      with:
+        ruby-version: ${{matrix.ruby}}
+        bundler-cache: true
+        apt-get: _update_ libfcgi-dev libmemcached-dev
+        brew: fcgi libmemcached
+
+    # Same steps bake-test-external takes for a fresh clone, at the pinned tag (minus
+    # protocol-rack's optional maintenance group); bake then reuses external/protocol-rack.
+    - name: Pin protocol-rack ${{matrix.protocol-rack}}
+      run: |
+        git clone --depth 1 --branch ${{matrix.protocol-rack}} https://github.com/socketry/protocol-rack external/protocol-rack
+        printf '\n# Added by external testing:\ngem "rack", path: "../../"\n' >> external/protocol-rack/gems.rb
+        cd external/protocol-rack && bundle config set --local without maintenance && env -u BUNDLE_GEMFILE bundle install
+
+    - run: bundle exec bake test:external
+
+  build:
+    needs: [test, test-external]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.3'
+
+    - run: gem build rack.gemspec
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: rack-gem
+        path: rack-*.gem
