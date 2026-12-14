@@ -102,6 +102,22 @@ describe Rack::Sendfile do
     end
   end
 
+  it "does not do a regexp substitution on the internal path" do
+    tmpdir = Dir.tmpdir.dup
+    tmpdir[1..2] = ".*"
+    headers = {
+      'HTTP_X_ACCEL_MAPPING' => "#{tmpdir}/=/foo/bar/"
+    }
+    body = sendfile_body
+    expected = Rack::Utils.escape_path(File.expand_path(body.to_path)).gsub('?', '%3F')
+    request(headers, body, [], 'X-Accel-Redirect') do |response|
+      response.must_be :ok?
+      response.body.must_be :empty?
+      response.headers['content-length'].must_equal '0'
+      response.headers['x-accel-redirect'].must_equal expected
+    end
+  end
+
   it "sets x-accel-redirect response header to percent-encoded path" do
     headers = {
       'HTTP_X_ACCEL_MAPPING' => "#{Dir.tmpdir}/=/foo/bar%/"
